@@ -23,7 +23,7 @@ def test_sparse_attn_matches_reference(n, topk):
 
     out = sparse_attn(q, k.view(-1, 64, 2, 64), v.view(-1, 64, 2, 64), idx, cnt,
                       topk=topk, window=256)
-    ref = sparse_attention(q, k, v, idx, cnt, scale=64**-0.5, causal=True)
+    ref = sparse_attention(q, k, v, idx, cnt, scale=64**-0.5, causal=True, window=256)
     torch.testing.assert_close(out, ref.half(), atol=1e-2, rtol=1e-2)
 
 
@@ -37,7 +37,7 @@ def test_dense_equivalence_gate():
     k = torch.randn(n, 2, d, device="cuda", dtype=torch.float16)
     v = torch.randn(n, 2, d, device="cuda", dtype=torch.float16)
     nb = n // 64
-    idx = torch.arange(nb, device="cuda", dtype=torch.uint16)
+    idx = torch.arange(nb, device="cuda", dtype=torch.int32).to(torch.uint16)
     idx = idx.expand(n, h, nb).contiguous()
     cnt = torch.full((n, h), nb, device="cuda", dtype=torch.uint16)
 

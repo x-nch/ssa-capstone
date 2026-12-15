@@ -18,7 +18,8 @@ def test_block_pool_matches_reference(n):
     v = torch.randn(n, 2, 64, device="cuda", dtype=torch.float16)
 
     k_mean, k_var, v_mean, block_len = block_pool(k, v, 2)
-    rk_mean, rk_var, rv_mean = ref_pool(k, v, 64)
+    ref = ref_pool(k, v, 64)
+    rk_mean, rk_var, rv_mean = ref["k_mean"], ref["k_var"], ref["v_mean"]
 
     torch.testing.assert_close(k_mean, rk_mean.float(), atol=2e-3, rtol=0)
     torch.testing.assert_close(k_var, rk_var.float(), atol=5e-3, rtol=0)

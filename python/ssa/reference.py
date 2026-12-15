@@ -92,42 +92,55 @@ def select_blocks(scores, topk: int, window: int, block_size: int,
 
 
 def sparse_attention(q, k, v, block_idx, block_cnt, scale, causal: bool = True,
+                     window: int = 0, block_size: int = 64,
                      query_chunk: int = 512):
     """Exact softmax attention over the selected blocks (fp32/fp64).
 
-    q [n, H_q, d], k/v [n, H_kv, d]; block_idx/block_cnt from select_blocks,
-    or None for dense causal (the dense-equivalence gate).
+    q [n, H_q, d], k/v [n, H_kv, d]; block_idx/block_cnt from select_blocks or
+    the CUDA router (top-k only), or None for dense causal (dense-equivalence
+    gate). With ``window > 0`` the local window is merged in, matching the
+    kernel's selection assembly.
     """
     n, h_q, d = q.shape
     h_kv = k.shape[1]
     g = h_q // h_kv
     out = torch.empty_like(q)
     tok = torch.arange(n, device=q.device)
-    token_block = tok // 64 if block_idx is not None else None
+    token_block = tok // block_size
+    nb = (n + block_size - 1) // block_size
+    k_rep = k.repeat_interleave(g, dim=1)
+    v_rep = v.repeat_interleave(g, dim=1)
     for start in range(0, n, query_chunk):
         end = min(n, start + query_chunk)
         qi = q[start:end]                                  # [m, H_q, d]
         m = end - start
-        scores = torch.einsum("mhd,nhd->mhn", qi,
-                              k.repeat_interleave(g, dim=1)) * scale
+        t_vec = torch.arange(start, end, device=q.device)
+        scores = torch.einsum("mhd,nhd->mhn", qi, k_rep) * scale
         mask = torch.zeros(m, h_q, n, dtype=torch.bool, device=q.device)
         if causal:
-            t = torch.arange(start, end, device=q.device)
-            mask |= tok.view(1, 1, n) > t.view(m, 1, 1)     # future
+            mask |= tok.view(1, 1, n) > t_vec.view(m, 1, 1)     # future
         if block_idx is not None:
-            # block-selected mask: [m, H_q, n]
+            max_sel = block_idx.shape[-1]
+            c_max = (t_vec // block_size).clamp(max=nb - 1)
+            if window > 0:
+                c_min = ((t_vec - window + 1 - block_size)
+                         .div(block_size, rounding_mode="floor") + 1).clamp(min=0)
             for h in range(h_q):
-                sel = block_idx[start:end, h]               # [m, max_sel]
-                cnt = block_cnt[start:end, h]
-                in_sel = (token_block.view(1, n) == sel.unsqueeze(-1))  # [m,max,n]
-                valid = torch.arange(sel.shape[1], device=q.device).view(1, -1) < cnt.view(-1, 1)
-                in_sel &= valid.unsqueeze(-1)
-                mask[:, h, :] |= ~in_sel.any(dim=1)
+                allowed = torch.zeros(m, nb, dtype=torch.bool, device=q.device)
+                sel_h = block_idx[start:end, h].long()
+                cnt_h = block_cnt[start:end, h].long()
+                rows = torch.arange(m, device=q.device)
+                for slot in range(max_sel):
+                    ok = slot < cnt_h
+                    allowed[rows[ok], sel_h[ok, slot]] = True
+                if window > 0:
+                    for i in range(m):
+                        allowed[i, c_min[i]:c_max[i] + 1] = True
+                in_sel = allowed.gather(1, token_block.unsqueeze(0).expand(m, n))
+                mask[:, h, :] |= ~in_sel
         scores = scores.masked_fill(mask, float("-inf"))
-        # padding rows: whole row masked -> l=1, O=0 (avoid NaN)
         all_masked = scores.isinf().all(dim=-1, keepdim=True)
         scores = scores.masked_fill(all_masked, 0.0)
         idx = torch.softmax(scores, dim=-1)
-        out[start:end] = torch.einsum("mhn,nhd->mhd", idx,
-                                     v.repeat_interleave(g, dim=1))
+        out[start:end] = torch.einsum("mhn,nhd->mhd", idx, v_rep)
     return out

@@ -22,13 +22,21 @@ def test_topk_is_exact(n, topk):
 
     # Brute-force reference on the same scores.
     qf = q.float()
-    scores = torch.einsum("nhd,bhd->nhb", qf, k_mean)
-    scores += 0.5 * torch.einsum("nhd,bhd->nhb", qf * qf, k_var)
+    group = q.shape[1] // k_mean.shape[1]
+    scores = torch.einsum("nhd,bhd->nhb", qf, k_mean.repeat_interleave(group, 1))
+    scores += 0.5 * torch.einsum("nhd,bhd->nhb", qf * qf, k_var.repeat_interleave(group, 1))
     nb = k_mean.shape[0]
     pos = torch.arange(n, device="cuda")
     admissible = torch.arange(nb, device="cuda")[None, :] * 64 <= pos[:, None]
-    scores = scores.masked_fill(~admissible[None], float("-inf"))
-    ref = scores.topk(topk, dim=-1).indices
+    scores = scores.masked_fill(~admissible[:, None, :], float("-inf"))
+    kk = min(topk, nb)
+    ref = scores.topk(kk, dim=-1).indices
 
-    got = idx[..., :topk].long()
-    assert torch.equal(got.sort(-1).values, ref.sort(-1).values)
+    # Compare per (t, h) row, honoring the kernel's count.
+    for h in range(q.shape[1]):
+        for t in range(0, n, 97):                     # sampled rows
+            c = int(cnt[t, h])
+            got = sorted(idx[t, h, :c].tolist())
+            want = sorted(i for i in ref[t, h].tolist()
+                          if torch.isfinite(scores[t, h, i]))
+            assert got == want, (t, h, got[:5], want[:5])

@@ -1,5 +1,6 @@
 // bindings.cpp - pybind11 entry points for the SSA CUDA ops.
 #include <torch/extension.h>
+#include <ATen/cuda/CUDAContext.h>
 
 #include "ssa_common.h"
 
@@ -53,7 +54,8 @@ std::vector<torch::Tensor> block_pool(torch::Tensor k, torch::Tensor v,
   check_half_cuda(k, "k");
   check_half_cuda(v, "v");
   const int n_tokens = k.size(0);
-  const int head_dim = k.size(1) / n_kv_heads;
+  const int head_dim = (k.dim() == 3) ? k.size(2)
+                                     : k.size(1) / n_kv_heads;
   const int n_blocks = (n_tokens + ssa::kBlock - 1) / ssa::kBlock;
   auto opts = k.options().dtype(torch::kFloat32);
   auto k_mean = torch::zeros({n_blocks, n_kv_heads, head_dim}, opts);
