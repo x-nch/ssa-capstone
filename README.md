@@ -25,5 +25,4 @@ benchmarks/  latency, memory, NIAH, ncu profiling
 
 ## Status
 
-Scaffold only. Kernels are skeletons; M1 (reference + YaRN) is the next step and
-awaits approval.
+M1 done: reference + YaRN implemented, dense-equivalence gate passes (fp32 4.8e-7, fp64 1.5e-15 vs SDPA at 4K). M2 (scalar CUDA kernels) next.
