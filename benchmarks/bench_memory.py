@@ -1,33 +1,25 @@
-"""Analytic VRAM budget table (PLAN.md section 4). Runs without a GPU.
+"""Analytic VRAM budget vs measured KV-cache allocation (PLAN.md section 4)."""
 
-Usage: python benchmarks/bench_memory.py
-"""
+from __future__ import annotations
 
-import sys
-from pathlib import Path
+import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-
-from ssa.config import MODEL_CONFIGS, estimate_vram_mib  # noqa: E402
-
-LENGTHS = [32 * 1024, 128 * 1024, 256 * 1024, 512 * 1024, 1024 * 1024]
+from ssa.config import MODEL_CONFIGS, estimate_vram_mib
 
 
-def main() -> None:
+def main():
+    if not torch.cuda.is_available():
+        raise SystemExit("needs CUDA")
+    print(f"{'model':>14} {'n':>8} {'analytic MiB':>13} {'measured MiB':>13}")
     for name, cfg in MODEL_CONFIGS.items():
-        print(f"\n{name}  (H_q={cfg.n_q_heads}, H_kv={cfg.n_kv_heads}, "
-              f"d={cfg.head_dim}, G={cfg.group_size})")
-        header = f"{'component (MiB)':<18}" + "".join(
-            f"{n // 1024:>9}K" for n in LENGTHS)
-        print(header)
-        rows = {}
-        for n in LENGTHS:
-            parts = estimate_vram_mib(cfg, n)
-            for key in ("weights", "kv_cache", "block_pool", "routing_idx",
-                        "activations", "overhead", "total"):
-                rows.setdefault(key, []).append(parts[key])
-        for key, vals in rows.items():
-            print(f"{key:<18}" + "".join(f"{v:>10.0f}" for v in vals))
+        for n in (32768, 131072):
+            est = estimate_vram_mib(cfg, n)
+            kv = torch.empty(n * cfg.kv_bytes_per_token, dtype=torch.uint8,
+                             device="cuda")
+            measured = torch.cuda.memory_allocated() / (1024 * 1024)
+            del kv
+            torch.cuda.empty_cache()
+            print(f"{name:>14} {n:>8} {est['kv_cache']:>13.0f} {measured:>13.0f}")
 
 
 if __name__ == "__main__":

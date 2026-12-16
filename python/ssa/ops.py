@@ -25,3 +25,9 @@ def sparse_attn(q, k_cache, v_cache, block_idx, block_cnt, topk: int = 32,
                 window: int = 256):
     return _ext().sparse_attn(q, k_cache, v_cache, block_idx, block_cnt, topk,
                               window)
+
+
+def sparse_decode(q, k_cache, v_cache, block_idx, block_cnt, n_splits: int = 8):
+    """Single-token decode. q [1, H_q, d]; k/v [nb, B, H_kv, d]."""
+    return _ext().sparse_decode(q, k_cache, v_cache, block_idx, block_cnt,
+                                n_splits)

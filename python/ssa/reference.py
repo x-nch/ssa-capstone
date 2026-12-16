@@ -101,24 +101,28 @@ def sparse_attention(q, k, v, block_idx, block_cnt, scale, causal: bool = True,
     gate). With ``window > 0`` the local window is merged in, matching the
     kernel's selection assembly.
     """
-    n, h_q, d = q.shape
+    n_q, h_q, d = q.shape
+    n_kv = k.shape[0]
+    # Query row i sits at position q_offset + i: prefill passes one query per
+    # token (offset 0), decode passes the last token only (offset n_kv - n_q).
+    q_offset = n_kv - n_q
     h_kv = k.shape[1]
     g = h_q // h_kv
     out = torch.empty_like(q)
-    tok = torch.arange(n, device=q.device)
+    tok = torch.arange(n_kv, device=q.device)
     token_block = tok // block_size
-    nb = (n + block_size - 1) // block_size
+    nb = (n_kv + block_size - 1) // block_size
     k_rep = k.repeat_interleave(g, dim=1)
     v_rep = v.repeat_interleave(g, dim=1)
-    for start in range(0, n, query_chunk):
-        end = min(n, start + query_chunk)
+    for start in range(0, n_q, query_chunk):
+        end = min(n_q, start + query_chunk)
         qi = q[start:end]                                  # [m, H_q, d]
         m = end - start
-        t_vec = torch.arange(start, end, device=q.device)
+        t_vec = torch.arange(start + q_offset, end + q_offset, device=q.device)
         scores = torch.einsum("mhd,nhd->mhn", qi, k_rep) * scale
-        mask = torch.zeros(m, h_q, n, dtype=torch.bool, device=q.device)
+        mask = torch.zeros(m, h_q, n_kv, dtype=torch.bool, device=q.device)
         if causal:
-            mask |= tok.view(1, 1, n) > t_vec.view(m, 1, 1)     # future
+            mask |= tok.view(1, 1, n_kv) > t_vec.view(m, 1, 1)  # future
         if block_idx is not None:
             max_sel = block_idx.shape[-1]
             c_max = (t_vec // block_size).clamp(max=nb - 1)
@@ -136,7 +140,7 @@ def sparse_attention(q, k, v, block_idx, block_cnt, scale, causal: bool = True,
                 if window > 0:
                     for i in range(m):
                         allowed[i, c_min[i]:c_max[i] + 1] = True
-                in_sel = allowed.gather(1, token_block.unsqueeze(0).expand(m, n))
+                in_sel = allowed.gather(1, token_block.unsqueeze(0).expand(m, n_kv))
                 mask[:, h, :] |= ~in_sel
         scores = scores.masked_fill(mask, float("-inf"))
         all_masked = scores.isinf().all(dim=-1, keepdim=True)

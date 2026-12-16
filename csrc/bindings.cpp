@@ -135,8 +135,45 @@ torch::Tensor sparse_attn(torch::Tensor q, torch::Tensor k_cache,
   return out;
 }
 
+torch::Tensor sparse_flash_decode(torch::Tensor q, torch::Tensor k_cache,
+                                  torch::Tensor v_cache, torch::Tensor block_idx,
+                                  torch::Tensor block_cnt, int64_t n_splits) {
+  check_half_cuda(q, "q");
+  check_half_cuda(k_cache, "k_cache");
+  check_half_cuda(v_cache, "v_cache");
+  TORCH_CHECK(q.size(0) == 1, "decode expects a single query row");
+  const int h_q = q.size(1);
+  const int d = q.size(2);
+  const int h_kv = k_cache.size(2);
+  const int kv_len = k_cache.size(0) * k_cache.size(1);
+  if (n_splits <= 0) n_splits = 8;
+  auto out = torch::empty_like(q);
+  auto opts = q.options().dtype(torch::kFloat32);
+  auto partial_acc = torch::empty({h_q, n_splits, d}, opts);
+  auto partial_ml = torch::empty({h_q, n_splits, 2}, opts);
+  Params p = make_params(kv_len, h_q, h_kv, d,
+                         block_idx.size(-1), ssa::kWindow,
+                         1.0 / std::sqrt(static_cast<double>(d)), true);
+  ssa::launch_sparse_flash_decode(
+      reinterpret_cast<const __half*>(q.data_ptr()),
+      reinterpret_cast<const __half*>(k_cache.data_ptr()),
+      reinterpret_cast<const __half*>(v_cache.data_ptr()),
+      reinterpret_cast<const uint16_t*>(block_idx.data_ptr()),
+      reinterpret_cast<const uint16_t*>(block_cnt.data_ptr()),
+      reinterpret_cast<__half*>(out.data_ptr()), partial_acc.data_ptr<float>(),
+      partial_ml.data_ptr<float>(), p, static_cast<int>(n_splits),
+      at::cuda::getCurrentCUDAStream());
+  ssa::launch_combine_decode(partial_acc.data_ptr<float>(),
+                             partial_ml.data_ptr<float>(),
+                             reinterpret_cast<__half*>(out.data_ptr()), h_q, d,
+                             static_cast<int>(n_splits),
+                             at::cuda::getCurrentCUDAStream());
+  return out;
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("block_pool", &block_pool, "block-level key compression");
   m.def("block_topk", &block_topk, "causal top-k block routing");
   m.def("sparse_attn", &sparse_attn, "fused sparse flash attention (prefill)");
+  m.def("sparse_decode", &sparse_flash_decode, "sparse attention decode (split-K)");
 }

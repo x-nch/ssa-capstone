@@ -1,21 +1,11 @@
 #!/usr/bin/env bash
-# M5: Nsight Compute profiling of the sparse attention kernel.
-# Usage: ./benchmarks/ncu_profile.sh [n_tokens]
+# Profile the SSA kernels on the sm_86 workstation.
+# ncu needs GPU counter permissions: sudo, or NVreg_RestrictProfilingToAdminUsers=0.
 set -euo pipefail
-
-N="${1:-131072}"
-OUT="${OUT:-ncu_sparse_attn_${N}}"
-
-ncu --target-processes all \
-    --kernel-name regex:sparse_flash_attn_kernel \
-    --launch-skip 2 --launch-count 1 \
-    --set full \
-    --section MemoryWorkloadAnalysis \
-    --section ComputeWorkloadAnalysis \
-    --section Occupancy \
-    --import-source yes \
-    -o "${OUT}" \
-    python benchmarks/bench_attention.py --lengths "${N}"
-
-echo "wrote ${OUT}.ncu-rep"
-echo "open with: ncu-ui ${OUT}.ncu-rep"
+NCU="${NCU:-ncu}"
+SUDO="${SUDO:-sudo}"
+PY="${PY:-python3}"
+"$SUDO" env PYTHONPATH=python "$NCU" --target-processes all \
+  --kernel-name regex:sa_.*kernel --launch-count 3 \
+  --section SpeedOfLight --section Occupancy --section WarpStateStats \
+  "$PY" benchmarks/bench_attention.py --ns 32768 --iters 1
