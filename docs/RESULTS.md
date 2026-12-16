@@ -44,3 +44,29 @@ seq 4096.
 The pipeline runs end-to-end; alignment loss did not measurably drop at these
 budgets and the higher LRs overfit. A real M4 needs a long-context corpus,
 a scheduled sweep, and the NIAH@128K gate from PLAN.md.
+
+Full sweep (seq 4096, k=8, LoRA r=16):
+
+| lr | steps | held-out delta |
+|---|---|---|
+| 1e-4 | 40 | +1.61 |
+| 2e-5 | 200 | +1.98 |
+| 1e-5 | 100 | +0.55 |
+| 5e-6 | 60 | 0.00 |
+
+No setting shows a measurable alignment gain (align loss stays 0.017-0.019);
+lower LRs stop learning, higher LRs overfit. The NIAH@128K gate is not measured.
+
+## IVF router prototype (`bench_router_ivf.py`, clustered block means)
+
+| nb | nprobe | recall@32 | candidates/query |
+|---|---|---|---|
+| 4096 | 4 | 0.68 | 458 |
+| 4096 | 8 | 0.86 | 781 |
+| 8192 | 4 | 0.84 | 496 |
+| 8192 | 8 | 0.94 | 1193 |
+
+At nprobe=8 the router scores 4-7x fewer candidates at 0.86-0.94 recall,
+reproducing the jonsmirl/ssa measurement (0.93-0.97 agreement) that IVF is the
+practical sub-linear router. The prototype is a Python loop: candidate count is
+the meaningful metric, not its wall-clock.
